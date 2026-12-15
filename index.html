@@ -122,7 +122,7 @@ function render(){
 }
 function status(t){var s=$("status");if(s)s.textContent=t}
 function sync(){players=ST.players||[];game=ST.game||null;render()}
-function send(a){if(isHost){apply(a)}else if(hostConn&&hostConn.open){hostConn.send(a)}else{$("err").textContent="Not connected yet. Wait a moment."}}
+function send(a){if(isHost){apply(a)}else if(hostConn&&hostConn.open){hostConn.send(a)}else{var m="Not connected to the host yet. "+($("status")?$("status").textContent:"");$("err").textContent=m;$("joinErr").textContent=m}}
 function commit(){
   try{localStorage.setItem("pk_state_"+code,JSON.stringify(ST))}catch(e){}
   conns.forEach(function(c){if(c.open)c.send({t:"state",state:ST})});sync();
@@ -183,15 +183,16 @@ function becomeHost(){
 function asClient(){
   isHost=false;var old=peer;
   peer=new Peer();
+  clearTimeout(slow);slow=setTimeout(function(){status("Can\u2019t reach the host. Make sure the host has the page open and you used the exact same link (with the # code). Try the same Wi-Fi as the host.")},12000);
   peer.on("open",function(){
     hostConn=peer.connect("pkpot-"+code,{reliable:true});
-    hostConn.on("open",function(){status("Connected. Room "+code);hostConn.send({t:"join",pid:myId,name:""});});
+    hostConn.on("open",function(){clearTimeout(slow);status("Connected to host. Room "+code);hostConn.send({t:"join",pid:myId,name:""});});
     hostConn.on("data",function(m){if(m&&m.t==="state"){ST=m.state;sync()}});
     hostConn.on("close",function(){status("Host went offline. Reconnecting…");peer.destroy();setTimeout(attempt,2500)});
   });
   peer.on("error",function(e){status("Looking for the host…");try{peer.destroy()}catch(x){};setTimeout(attempt,2500)});
 }
-var tries=0;
+var tries=0,slow=null;
 function attempt(){
   var wasHost=false;try{wasHost=localStorage.getItem("pk_host_"+code)==="1"}catch(e){}
   peer=new Peer("pkpot-"+code);
@@ -208,7 +209,7 @@ function start(){
   if(!code){code=Math.random().toString(36).slice(2,6).toUpperCase();location.hash=code}
   shell();
   var top=el("div","row");top.style.cssText="justify-content:space-between;align-items:center;margin-bottom:4px";
-  var st=el("div","muted","Connecting…");st.id="status";st.style.fontSize="12px";top.appendChild(st);
+  var st=el("div","muted","Connecting…");st.id="status";st.style.fontSize="13px";top.appendChild(st);
   var cp=el("button","ghost","Copy link");cp.onclick=function(){
     var u=location.href;
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u).then(function(){cp.textContent="Copied"},function(){prompt_(u)});else prompt_(u);
