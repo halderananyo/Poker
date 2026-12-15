@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Poker Pot</title>
+<meta name="claude:search" content="A live poker money tracker for a home game of 4 to 6 friends on their phones. Each player enters a name, starts with $10,000, puts bets into a shared center pot with quick chips and all-in, then the winner or a tie is picked and the pot is paid out automatically. Looks like a dark green felt table. Also known as a poker chip counter or pot calculator.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+ --bg:#f3f1ea;--card:#fff;--ink:#1d2a22;--muted:#66736b;--felt:#1f6b45;--felt2:#17543a;--gold:#c8962b;--line:#dcd8cb;--danger:#b3372b;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101613;--card:#1a231e;--ink:#eef2ee;--muted:#93a399;--felt:#1f6b45;--felt2:#144a31;--gold:#e0b04a;--line:#2b382f;--danger:#e0675a}}
+:root[data-theme="dark"]{--bg:#101613;--card:#1a231e;--ink:#eef2ee;--muted:#93a399;--felt:#1f6b45;--felt2:#144a31;--gold:#e0b04a;--line:#2b382f;--danger:#e0675a}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;max-width:520px;margin-inline:auto}
+#app{height:100%;display:flex;flex-direction:column;padding:8px 10px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:8px 10px;min-height:44px}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--felt);border-color:var(--felt);color:var(--on);font-weight:600}
+button.gold{background:var(--gold);border-color:var(--gold);color:#1d1a10;font-weight:700}
+button.ghost{background:transparent;color:var(--muted);font-size:13px;min-height:32px;padding:4px 8px}
+input{font:inherit;width:100%;min-height:46px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.table{position:relative;flex:1;min-height:300px;margin:4px 0 8px}
+.felt{position:absolute;inset:7% 4%;border-radius:50%;background:radial-gradient(ellipse at center,var(--felt) 0,var(--felt2) 100%);border:4px solid var(--gold)}
+.pot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:#fff;width:42%}
+.pot small{opacity:.8;letter-spacing:.12em;text-transform:uppercase;font-size:11px}
+.pot .amt{font-size:30px;font-weight:800;line-height:1.1}
+.banner{position:absolute;left:0;right:0;top:0;z-index:3;background:var(--card);border:1px solid var(--gold);border-radius:12px;padding:6px 10px;text-align:center;font-weight:600;font-size:14px}
+.seat{position:absolute;transform:translate(-50%,-50%);width:96px;text-align:center;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:5px 4px;z-index:2;font-size:13px;line-height:1.25}
+.seat.me{border-color:var(--felt)}
+.seat.pick{border-color:var(--gold);cursor:pointer}
+.seat.on{background:var(--gold);border-color:var(--gold);color:#1d1a10}
+.seat .n{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seat .s{font-variant-numeric:tabular-nums}
+.seat .b{color:var(--gold);font-weight:700;font-size:12px;min-height:15px}
+.seat.on .b{color:#1d1a10}
+.bar{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.chips button{padding:6px 0;min-height:40px;font-weight:600}
+.chips button.sel{background:var(--gold);border-color:var(--gold);color:#1d1a10}
+.row{display:flex;gap:8px}
+.err{color:var(--danger);font-size:13px}
+.muted{color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<div id="app"><p class="muted">Connecting…</p></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(function(){
+var START=10000, CHIPS=[50,100,200,500,1000,2000,5000];
+var $=function(id){return document.getElementById(id)};
+var fmt=function(n){return "$"+Math.round(n).toLocaleString("en-US")};
+var players=[], game=null, amount=0, picked={}, picking=false, resetArm=false;
+var ST={players:[],game:null}, isHost=false, peer=null, conns=[], hostConn=null, code="", myId="";
+try{myId=localStorage.getItem("pk_pid")||""}catch(e){}
+if(!myId){myId="p"+Math.random().toString(36).slice(2,10);try{localStorage.setItem("pk_pid",myId)}catch(e){}}
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function me(){return players.find(function(p){return p.id===myId})}
+function potTotal(){return players.reduce(function(a,p){return a+(p.inPot||0)},0)}
+
+function shell(){
+  var a=$("app");a.textContent="";
+  var join=el("div","card");join.id="join";
+  join.appendChild(el("div",null,"Enter your name to take a seat"));
+  var ni=el("input");ni.id="nameIn";ni.placeholder="Your name";ni.maxLength=14;ni.style.margin="8px 0";join.appendChild(ni);
+  var jb=el("button","primary","Join with "+fmt(START));jb.style.width="100%";jb.onclick=doJoin;join.appendChild(jb);
+  var je=el("div","err");je.id="joinErr";join.appendChild(je);a.appendChild(join);
+  var tb=el("div","table");tb.id="table";
+  var felt=el("div","felt");tb.appendChild(felt);
+  var pot=el("div","pot");pot.appendChild(el("small",null,"Pot"));
+  var amt=el("div","amt");amt.id="potAmt";pot.appendChild(amt);tb.appendChild(pot);
+  var bn=el("div","banner");bn.id="banner";bn.hidden=true;tb.appendChild(bn);
+  var seats=el("div");seats.id="seats";tb.appendChild(seats);
+  a.appendChild(tb);
+  var bar=el("div","bar");bar.id="bar";
+  var ml=el("div",null,"");ml.id="myLine";ml.style.fontWeight="600";bar.appendChild(ml);
+  var ai=el("input");ai.id="amtIn";ai.type="number";ai.inputMode="numeric";ai.placeholder="Your bet";ai.style.marginTop="6px";
+  ai.oninput=function(){amount=Math.max(0,Math.floor(+ai.value||0));markChips()};bar.appendChild(ai);
+  var ch=el("div","chips");ch.id="chips";
+  CHIPS.forEach(function(v){var b=el("button",null,String(v));b.dataset.v=v;b.onclick=function(){setAmt(v)};ch.appendChild(b)});
+  var all=el("button",null,"All in");all.id="allin";all.onclick=function(){var m=me();if(m)setAmt(m.stack)};ch.appendChild(all);
+  bar.appendChild(ch);
+  var r=el("div","row");
+  var pb=el("button","primary","Put in pot");pb.style.flex="1";pb.onclick=putIn;r.appendChild(pb);
+  var wb=el("button",null,"Pick winner");wb.id="winBtn";wb.style.flex="1";wb.onclick=function(){picking=!picking;picked={};render()};r.appendChild(wb);
+  bar.appendChild(r);
+  var aw=el("button","gold","Award pot");aw.id="awardBtn";aw.style.width="100%";aw.style.marginTop="8px";aw.onclick=award;bar.appendChild(aw);
+  var er=el("div","err");er.id="err";bar.appendChild(er);
+  var f=el("div","row");f.style.justifyContent="space-between";
+  var tk=el("button","ghost","Take back my bets");tk.onclick=takeBack;f.appendChild(tk);
+  var rs=el("button","ghost","");rs.id="resetBtn";rs.onclick=reset;f.appendChild(rs);
+  bar.appendChild(f);a.appendChild(bar);
+}
+function setAmt(v){amount=Math.max(0,Math.floor(v));$("amtIn").value=amount||"";markChips()}
+function markChips(){var m=me();Array.prototype.forEach.call($("chips").children,function(b){
+  var v=b.id==="allin"?(m?m.stack:-1):+b.dataset.v;b.classList.toggle("sel",amount>0&&amount===v)})}
+
+function render(){
+  var t=potTotal(),m=me();$("potAmt").textContent=fmt(t);
+  var bn=$("banner");if(game&&game.msg){bn.hidden=false;bn.textContent=game.msg}else bn.hidden=true;
+  $("join").hidden=!!m;$("bar").hidden=!m;
+  if(m){$("myLine").textContent=m.name+": "+fmt(m.stack)+" left"+(m.inPot?" · "+fmt(m.inPot)+" in pot":"");markChips()}
+  var sc=$("seats");sc.textContent="";
+  var n=players.length,idx=players.findIndex(function(p){return p.id===myId});if(idx<0)idx=0;
+  var off=n===4?135:90;
+  for(var i=0;i<n;i++){
+    var p=players[(idx+i)%n],a=(off+i*360/n)*Math.PI/180;
+    var d=el("div","seat"+(p.id===myId?" me":"")+(picking?" pick":"")+(picked[p.id]?" on":""));
+    d.style.left=(50+40*Math.cos(a))+"%";d.style.top=(50+42*Math.sin(a))+"%";
+    d.appendChild(el("div","n",p.name));d.appendChild(el("div","s",fmt(p.stack)));
+    d.appendChild(el("div","b",p.inPot?"bet "+fmt(p.inPot):""));
+    (function(pid){d.onclick=function(){if(!picking)return;picked[pid]=!picked[pid];render()}})(p.id);
+    sc.appendChild(d);
+  }
+  var k=players.filter(function(p){return picked[p.id]}).length;
+  var ab=$("awardBtn");ab.hidden=!picking;ab.disabled=!k||t<=0;
+  ab.textContent=!k?"Tap the winner(s) on the table":(k===1?"Award "+fmt(t)+" to winner":"Tie: split "+fmt(t)+" between "+k);
+  $("winBtn").textContent=picking?"Cancel":"Pick winner";
+  $("resetBtn").textContent=resetArm?"Tap again to reset all":"New game";
+}
+function status(t){var s=$("status");if(s)s.textContent=t}
+function sync(){players=ST.players||[];game=ST.game||null;render()}
+function send(a){if(isHost){apply(a)}else if(hostConn&&hostConn.open){hostConn.send(a)}else{$("err").textContent="Not connected yet. Wait a moment."}}
+function commit(){
+  try{localStorage.setItem("pk_state_"+code,JSON.stringify(ST))}catch(e){}
+  conns.forEach(function(c){if(c.open)c.send({t:"state",state:ST})});sync();
+}
+function find(id){return ST.players.find(function(p){return p.id===id})}
+function apply(a){
+  var p,i;
+  if(a.t==="join"){
+    if(!find(a.pid)&&a.name)ST.players.push({id:a.pid,name:String(a.name).slice(0,14),stack:START,inPot:0,joinedAt:Date.now()});
+  }else if(a.t==="bet"){
+    p=find(a.pid);var amt=p?Math.min(Math.floor(+a.amt||0),p.stack):0;
+    if(p&&amt>0){p.stack-=amt;p.inPot+=amt}
+  }else if(a.t==="take"){
+    p=find(a.pid);if(p){p.stack+=p.inPot;p.inPot=0}
+  }else if(a.t==="award"){
+    var t=ST.players.reduce(function(x,q){return x+q.inPot},0);
+    var w=ST.players.filter(function(q){return (a.winners||[]).indexOf(q.id)>=0});
+    if(!w.length||t<=0)return;
+    var share=Math.floor(t/w.length),rem=t-share*w.length;
+    w.forEach(function(q,k){q.stack+=share+(k<rem?1:0)});
+    ST.players.forEach(function(q){q.inPot=0});
+    ST.game={msg:w.length===1?w[0].name+" won "+fmt(t)+"!":"Tie: "+w.map(function(q){return q.name}).join(" & ")+" split "+fmt(t)+" ("+fmt(share)+" each)",at:Date.now()};
+  }else if(a.t==="reset"){
+    ST.players.forEach(function(q){q.stack=START;q.inPot=0});
+    ST.game={msg:"New game. Everyone has "+fmt(START),at:Date.now()};
+  }
+  commit();
+}
+function doJoin(){
+  var name=$("nameIn").value.trim();if(!name){$("joinErr").textContent="Please enter a name.";return}
+  $("joinErr").textContent="";send({t:"join",pid:myId,name:name});
+}
+function putIn(){
+  var m=me();if(!m)return;
+  if(Math.min(amount,m.stack)<=0){$("err").textContent=m.stack<=0?"No chips left.":"Enter an amount first.";return}
+  $("err").textContent="";send({t:"bet",pid:myId,amt:amount});setAmt(0);
+}
+function takeBack(){var m=me();if(m&&m.inPot)send({t:"take",pid:myId})}
+function award(){
+  var w=players.filter(function(p){return picked[p.id]}).map(function(p){return p.id});
+  if(!w.length)return;send({t:"award",winners:w});picked={};picking=false;
+}
+function reset(){
+  if(!resetArm){resetArm=true;render();setTimeout(function(){resetArm=false;render()},4000);return}
+  resetArm=false;send({t:"reset"});
+}
+function becomeHost(){
+  isHost=true;
+  try{var sv=localStorage.getItem("pk_state_"+code);if(sv)ST=JSON.parse(sv);localStorage.setItem("pk_host_"+code,"1")}catch(e){}
+  peer.on("connection",function(c){
+    conns.push(c);
+    c.on("open",function(){c.send({t:"state",state:ST})});
+    c.on("data",function(m){if(m&&m.t&&m.t!=="state")apply(m)});
+    c.on("close",function(){conns=conns.filter(function(x){return x!==c})});
+  });
+  status("You are the host. Keep this page open during the game. Room "+code);sync();
+}
+function asClient(){
+  isHost=false;var old=peer;
+  peer=new Peer();
+  peer.on("open",function(){
+    hostConn=peer.connect("pkpot-"+code,{reliable:true});
+    hostConn.on("open",function(){status("Connected. Room "+code);hostConn.send({t:"join",pid:myId,name:""});});
+    hostConn.on("data",function(m){if(m&&m.t==="state"){ST=m.state;sync()}});
+    hostConn.on("close",function(){status("Host went offline. Reconnecting…");peer.destroy();setTimeout(attempt,2500)});
+  });
+  peer.on("error",function(e){status("Looking for the host…");try{peer.destroy()}catch(x){};setTimeout(attempt,2500)});
+}
+var tries=0;
+function attempt(){
+  var wasHost=false;try{wasHost=localStorage.getItem("pk_host_"+code)==="1"}catch(e){}
+  peer=new Peer("pkpot-"+code);
+  peer.on("open",becomeHost);
+  peer.on("error",function(e){
+    try{peer.destroy()}catch(x){}
+    if(e.type==="unavailable-id"){
+      if(wasHost&&tries++<5){status("Reclaiming host seat…");setTimeout(attempt,2500)}else asClient();
+    }else{status("Connecting…");setTimeout(attempt,3000)}
+  });
+}
+function start(){
+  code=(location.hash||"").replace("#","").toUpperCase().replace(/[^A-Z0-9]/g,"");
+  if(!code){code=Math.random().toString(36).slice(2,6).toUpperCase();location.hash=code}
+  shell();
+  var top=el("div","row");top.style.cssText="justify-content:space-between;align-items:center;margin-bottom:4px";
+  var st=el("div","muted","Connecting…");st.id="status";st.style.fontSize="12px";top.appendChild(st);
+  var cp=el("button","ghost","Copy link");cp.onclick=function(){
+    var u=location.href;
+    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u).then(function(){cp.textContent="Copied"},function(){prompt_(u)});else prompt_(u);
+  };top.appendChild(cp);$("app").prepend(top);
+  render();attempt();
+}
+function prompt_(u){$("status").textContent=u}
+start();
+})();
+</script>
+</body>
+</html>
